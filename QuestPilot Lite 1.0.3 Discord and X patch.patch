@@ -1,0 +1,1640 @@
+diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-12 21:22:06.000000000 +0000
++++ b/CHANGELOG.md	2026-12-17 10:41:01.000000000 +0000
+@@ -1,3 +1,31 @@
++# QuestPilot Lite 1.0.3 — Discord and X alerts
++
++## Added
++
++1. A separate X-source list, independent of the four polling slots and Discord projects. X sources
++   are never polled; a matching X notification only wakes one public Zealy board check.
++2. X notification handling through the existing notification-listener service. Only the X app's
++   push notification is used; notification text is matched in memory and never stored or uploaded.
++3. X screen in Settings with notification access, source rows, rename/delete, baseline setup,
++   recent X notifications, a match rule and a non-quest fallback switch.
++4. X checks retry about every 8 seconds for up to 90 seconds after a matching post, then stop.
++   HTTP 429 and other fetch failures pause that source for 15 minutes. Fetches use the existing
++   Zealy client and count in the data meter.
++5. X alerts use fetched Zealy text and links and show `via X` as the notification sub-text.
++6. Auto-open switch on every project. It is off by default; when enabled it opens the first new
++   quest page for a check, at most once every 10 seconds, and never for unlocked, available-again
++   or X fallback alerts. It requires the Display over other apps permission and is skipped while
++   the phone is locked or during quiet hours. The notification still appears.
++7. Version bumped to 1.0.3 (versionCode 4).
++
++## Unchanged
++
++Existing behavior is unchanged unless Auto-open is enabled: four project slots, the 30-second
++minimum interval, slot polling, Discord projects, X sources, notifications, the data meter, the
++crash screen and existing settings all keep working as before. `MonitorService.kt` was not
++modified. There are no new dependencies, no WebView, login, cookies or wake locks. The only new
++permission is `SYSTEM_ALERT_WINDOW`, used solely to let Auto-open start the browser.
++
+ # QuestPilot Lite 1.0.2 — Discord alerts
+ 
+ ## Added
+diff -ruN a/README.md b/README.md
+--- a/README.md	2026-12-12 21:22:03.000000000 +0000
++++ b/README.md	2026-12-17 10:41:01.000000000 +0000
+@@ -6,7 +6,7 @@
+ 
+ - App name: **QuestPilot Lite**
+ - Package: `io.questpilot.app.lite`
+-- Version: 1.0.2 (versionCode 3)
++- Version: 1.0.3 (versionCode 4)
+ - Min Android: 8.0 (API 26), target API 34
+ - Language: Kotlin + Jetpack Compose (Material 3)
+ - Network: OkHttp 4.12 only, plain HTTPS requests
+@@ -55,6 +55,31 @@
+ - Nothing from Discord is stored on disk or uploaded. The recent-notification list used to pick a match lives in memory only and is cleared when the process ends.
+ - This feature adds no WebView, login, cookies, session storage or extra network service. It only reads public Zealy board data through the existing client, exactly like a slot check.
+ 
++### X alerts
++
++X alerts add a separate list of X sources. They are independent of the four slots and of Discord projects, are never polled, and do not use a slot check interval. The only signal from X is the push notification already shown by the X app; the app never opens X, logs in, reads x.com or calls an X API.
++
++- Notification access is required. Open **X** in Settings and use the notification-access button. The recent-notification list shows X posts seen by the listener so a match rule can be picked. Notification content stays in memory only and is never stored or uploaded.
++- Add an X source with a public Zealy questboard link, a name, and match text from an X notification. Saving stores the current board as the baseline. A matching X notification only wakes one public board check.
++- Alert text and links always come from the fetched Zealy data, never from the X notification. New quests use the normal **New task in &lt;project&gt;** alert and show **via X** as the sub-text; tapping opens the exact quest page.
++- After a matching post, checks retry about every 8 seconds for up to 90 seconds while waiting for Zealy to publish the quest. HTTP 429 or another failed fetch stops retries and pauses that source for 15 minutes. If no new quest appears, nothing is sent unless that source's **Alert on non-quest posts** switch is on, which sends one generic **New X post** alert at the end of the window.
++- A source whose subdomain is also one of the four slots suppresses a duplicate alert for the same quest. Disabled and deleted sources never fetch. More than four X sources can be added.
++- Wi-Fi-only and pause-on-data-limit settings apply just as they do to Discord checks. Fetches are counted by the existing data meter. Quiet hours suppress X alerts. No wake locks are added.
++- The X app can delay, group or silence pushes, and Android can restrict background network with the screen off. These cases are not guessed: if no notification arrives, no check runs. Set the app's battery to **Unrestricted** for background alerts.
++
++### Auto-open
++
++Every slot, Discord project and X source has an **Auto-open** switch. It is off by default. When a new-quest alert is raised for a project with the switch on, the app also opens that quest page in the default browser; the notification still appears and still opens the same page when tapped.
++
++- Only one page opens per check, even if several new quests are found. Only the first is opened.
++- At most one page opens every 10 seconds across all projects.
++- A quest that was already auto-opened is not opened again. The app keeps the last 100 opened quest IDs locally.
++- Auto-open only applies to **New task** alerts. Unlocked, available-again and the generic X fallback alert never open a page.
++- It does nothing while the phone is locked or during quiet hours.
++- Android requires the **Display over other apps** permission for this background browser launch. Without it, the switches still turn on, notifications still appear, and no page opens. The Settings screen shows the permission status and links to it. The app does not draw any overlay.
++- The master switch in Settings can turn Auto-open off everywhere. Auto-open also needs the project's own switch to be on.
++- `targetSdk` is intentionally not raised for this feature. Android 15 narrows background launches allowed by this permission for apps targeting 15 or higher.
++
+ ### Crash reporting
+ 
+ An uncaught exception is written in full (timestamp, device, Android version, app version and the complete stack trace) to app-private storage before the process ends. On the next launch the app opens a **Last crash** screen with the whole report, scrollable, a **Copy report** button and **Close**. Close deletes the local copy. Nothing is uploaded anywhere.
+@@ -70,6 +95,7 @@
+ - Unlock notification lead time (1–60 minutes, default 5).
+ - Optional **Open board** button on notifications.
+ - Theme: system, light or dark.
++- Auto-open master switch. It only affects projects whose own Auto-open switch is on.
+ 
+ ## Checking behavior
+ 
+@@ -101,6 +127,7 @@
+ | `POST_NOTIFICATIONS` | Quest alerts (Android 13+) |
+ | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | Run checks while a slot is on |
+ | `RECEIVE_BOOT_COMPLETED` | Resume the watcher after a reboot if a slot is enabled |
++| `SYSTEM_ALERT_WINDOW` | Let Auto-open start the browser from the background; no overlay is drawn |
+ 
+ No location, contacts, storage, camera, alarm or wake-lock permissions are requested.
+ 
+diff -ruN a/app/build.gradle b/app/build.gradle
+--- a/app/build.gradle	2026-12-12 21:21:54.000000000 +0000
++++ b/app/build.gradle	2026-12-15 14:35:48.000000000 +0000
+@@ -11,8 +11,8 @@
+         applicationId "io.questpilot.app.lite"
+         minSdk 26
+         targetSdk 34
+-        versionCode 3
+-        versionName "1.0.2"
++        versionCode 4
++        versionName "1.0.3"
+     }
+ 
+     buildTypes {
+diff -ruN a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml	2026-12-12 21:17:42.000000000 +0000
++++ b/app/src/main/AndroidManifest.xml	2026-12-17 10:39:56.000000000 +0000
+@@ -1,13 +1,15 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ 
+-    <!-- Network only. No login, no cookies, no WebView. -->
++    <!-- Public Zealy fetches only. No login, no cookies, no WebView. -->
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++    <!-- Used only to let Auto-open start the browser from the background. -->
++    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+ 
+     <application
+         android:name=".LiteApp"
+diff -ruN a/app/src/main/java/io/questpilot/lite/MainActivity.kt b/app/src/main/java/io/questpilot/lite/MainActivity.kt
+--- a/app/src/main/java/io/questpilot/lite/MainActivity.kt	2026-12-12 21:18:26.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/MainActivity.kt	2026-12-15 14:35:45.000000000 +0000
+@@ -43,11 +43,13 @@
+ import io.questpilot.lite.ui.QpTheme
+ import io.questpilot.lite.ui.Qp
+ import io.questpilot.lite.ui.SettingsScreen
++import io.questpilot.lite.ui.XScreen
+ 
+ private sealed interface Screen {
+     data object Main : Screen
+     data object Settings : Screen
+     data object Discord : Screen
++    data object X : Screen
+     data class Add(val text: String) : Screen
+ }
+ 
+@@ -80,7 +82,11 @@
+                 }
+ 
+                 BackHandler(enabled = screen != Screen.Main) {
+-                    screen = if (screen == Screen.Discord) Screen.Settings else Screen.Main
++                    screen = if (screen == Screen.Discord || screen == Screen.X) {
++                        Screen.Settings
++                    } else {
++                        Screen.Main
++                    }
+                 }
+                 BackHandler(enabled = crashReport != null) {
+                     CrashLog.clear(context)
+@@ -126,8 +132,10 @@
+                             Screen.Settings -> SettingsScreen(
+                                 onBack = { screen = Screen.Main },
+                                 onOpenDiscord = { screen = Screen.Discord },
++                                onOpenX = { screen = Screen.X },
+                             )
+                             Screen.Discord -> DiscordScreen(onBack = { screen = Screen.Settings })
++                            Screen.X -> XScreen(onBack = { screen = Screen.Settings })
+                             is Screen.Add -> AddProjectScreen(
+                                 initialText = s.text,
+                                 onBack = { screen = Screen.Main },
+diff -ruN a/app/src/main/java/io/questpilot/lite/data/Models.kt b/app/src/main/java/io/questpilot/lite/data/Models.kt
+--- a/app/src/main/java/io/questpilot/lite/data/Models.kt	2026-12-12 21:17:26.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/data/Models.kt	2026-12-17 10:39:14.000000000 +0000
+@@ -36,6 +36,7 @@
+     val pausedUntil: Long = 0L,
+     val lastError: String = "",
+     val nextDue: Long = 0L,
++    val autoOpen: Boolean = false,
+ ) {
+     val isEmpty: Boolean get() = subdomain.isBlank()
+     val activeQuests: Int get() = quests.count { it.available }
+@@ -55,6 +56,7 @@
+     val secondButton: Boolean = true,
+     /** system | light | dark */
+     val theme: String = "system",
++    val autoOpenEnabled: Boolean = true,
+ )
+ 
+ /**
+@@ -75,7 +77,34 @@
+     val lastCheckAt: Long = 0L,
+     val lastError: String = "",
+     val pausedUntil: Long = 0L,
++    val autoOpen: Boolean = false,
+ )
+ 
+ /** A Discord notification the listener saw recently, used to pick a match rule. */
+ data class DiscordSeen(val title: String, val text: String, val at: Long)
++
++/**
++ * A project watched through X instead of a polling slot. It has its own saved baseline and is
++ * never polled; a matching X notification asks for one public board fetch.
++ */
++data class XSource(
++    val id: String,
++    val name: String,
++    val subdomain: String,
++    val match: String,
++    val fallback: Boolean = false,
++    val enabled: Boolean = true,
++    val addedAt: Long = 0L,
++    val quests: List<QuestState> = emptyList(),
++    val etag: String? = null,
++    val lastHitAt: Long = 0L,
++    val lastAlertAt: Long = 0L,
++    val lastLatencySec: Int = -1,
++    val lastCheckAt: Long = 0L,
++    val lastError: String = "",
++    val pausedUntil: Long = 0L,
++    val autoOpen: Boolean = false,
++)
++
++/** An X notification the listener saw recently, used to pick a match rule. */
++data class XSeen(val title: String, val text: String, val at: Long)
+diff -ruN a/app/src/main/java/io/questpilot/lite/data/Store.kt b/app/src/main/java/io/questpilot/lite/data/Store.kt
+--- a/app/src/main/java/io/questpilot/lite/data/Store.kt	2026-12-12 21:17:37.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/data/Store.kt	2026-12-17 10:39:17.000000000 +0000
+@@ -16,7 +16,9 @@
+     private const val KEY_SLOTS = "slots_v1"
+     private const val KEY_SETTINGS = "settings_v1"
+     private const val KEY_DISCORD = "discord_projects_v1"
++    private const val KEY_X = "x_sources_v1"
+     const val MAX_DISCORD = 30
++    const val MAX_X = 30
+ 
+     @Volatile private var loaded = false
+     private lateinit var sp: SharedPreferences
+@@ -24,6 +26,7 @@
+     val slots = MutableStateFlow(List(SLOT_COUNT) { Slot() })
+     val settings = MutableStateFlow(Settings())
+     val discord = MutableStateFlow<List<DiscordProject>>(emptyList())
++    val xSources = MutableStateFlow<List<XSource>>(emptyList())
+ 
+     fun init(context: Context) {
+         if (loaded) return
+@@ -116,6 +119,88 @@
+         }
+     }
+ 
++    fun addXSource(p: XSource): Boolean {
++        synchronized(this) {
++            if (xSources.value.size >= MAX_X) return false
++            if (xSources.value.any { it.id == p.id }) return false
++            val list = xSources.value + p
++            xSources.value = list
++            saveXSourcesLocked(list)
++            return true
++        }
++    }
++
++    fun updateXSource(id: String, transform: (XSource) -> XSource) {
++        synchronized(this) {
++            val list = xSources.value.map { if (it.id == id) transform(it) else it }
++            xSources.value = list
++            saveXSourcesLocked(list)
++        }
++    }
++
++    fun removeXSource(id: String) {
++        synchronized(this) {
++            val list = xSources.value.filter { it.id != id }
++            xSources.value = list
++            saveXSourcesLocked(list)
++        }
++    }
++
++    private fun saveXSourcesLocked(list: List<XSource>) {
++        val arr = JSONArray()
++        list.forEach { x ->
++            arr.put(JSONObject().apply {
++                put("id", x.id)
++                put("name", x.name)
++                put("subdomain", x.subdomain)
++                put("match", x.match)
++                put("fallback", x.fallback)
++                put("enabled", x.enabled)
++                put("addedAt", x.addedAt)
++                put("quests", questsToJson(x.quests))
++                put("etag", x.etag ?: JSONObject.NULL)
++                put("lastHitAt", x.lastHitAt)
++                put("lastAlertAt", x.lastAlertAt)
++                put("lastLatencySec", x.lastLatencySec)
++                put("lastCheckAt", x.lastCheckAt)
++                put("lastError", x.lastError)
++                put("pausedUntil", x.pausedUntil)
++                put("autoOpen", x.autoOpen)
++            })
++        }
++        sp.edit().putString(KEY_X, arr.toString()).apply()
++    }
++
++    private fun xSourcesFromJson(arr: JSONArray): List<XSource> {
++        val out = ArrayList<XSource>()
++        for (i in 0 until arr.length()) {
++            val o = arr.optJSONObject(i) ?: continue
++            val id = o.optString("id")
++            if (id.isBlank()) continue
++            out.add(
++                XSource(
++                    id = id,
++                    name = o.optString("name"),
++                    subdomain = o.optString("subdomain"),
++                    match = o.optString("match"),
++                    fallback = o.optBoolean("fallback", false),
++                    enabled = o.optBoolean("enabled", true),
++                    addedAt = o.optLong("addedAt", 0L),
++                    quests = questsFromJson(o.optJSONArray("quests") ?: JSONArray()),
++                    etag = if (o.isNull("etag")) null else o.optString("etag"),
++                    lastHitAt = o.optLong("lastHitAt", 0L),
++                    lastAlertAt = o.optLong("lastAlertAt", 0L),
++                    lastLatencySec = o.optInt("lastLatencySec", -1),
++                    lastCheckAt = o.optLong("lastCheckAt", 0L),
++                    lastError = o.optString("lastError"),
++                    pausedUntil = o.optLong("pausedUntil", 0L),
++                    autoOpen = o.optBoolean("autoOpen", false),
++                )
++            )
++        }
++        return out
++    }
++
+     private fun saveDiscordLocked(list: List<DiscordProject>) {
+         val arr = JSONArray()
+         list.forEach { d ->
+@@ -133,6 +218,7 @@
+                 put("lastCheckAt", d.lastCheckAt)
+                 put("lastError", d.lastError)
+                 put("pausedUntil", d.pausedUntil)
++                put("autoOpen", d.autoOpen)
+             })
+         }
+         sp.edit().putString(KEY_DISCORD, arr.toString()).apply()
+@@ -159,6 +245,7 @@
+                     lastCheckAt = o.optLong("lastCheckAt", 0L),
+                     lastError = o.optString("lastError"),
+                     pausedUntil = o.optLong("pausedUntil", 0L),
++                    autoOpen = o.optBoolean("autoOpen", false),
+                 )
+             )
+         }
+@@ -182,6 +269,10 @@
+         if (discordText != null) {
+             runCatching { discordFromJson(JSONArray(discordText)) }.onSuccess { discord.value = it }
+         }
++        val xText = sp.getString(KEY_X, null)
++        if (xText != null) {
++            runCatching { xSourcesFromJson(JSONArray(xText)) }.onSuccess { xSources.value = it }
++        }
+         val settingsText = sp.getString(KEY_SETTINGS, null)
+         if (settingsText != null) {
+             runCatching { settingsFromJson(JSONObject(settingsText)) }.onSuccess { settings.value = it }
+@@ -204,6 +295,7 @@
+                 put("pausedUntil", s.pausedUntil)
+                 put("lastError", s.lastError)
+                 put("nextDue", s.nextDue)
++                put("autoOpen", s.autoOpen)
+                 put("quests", questsToJson(s.quests))
+             })
+         }
+@@ -271,6 +363,7 @@
+                 pausedUntil = o.optLong("pausedUntil", 0L),
+                 lastError = o.optString("lastError"),
+                 nextDue = o.optLong("nextDue", 0L),
++                autoOpen = o.optBoolean("autoOpen", false),
+             )
+         }
+         return out
+@@ -288,6 +381,7 @@
+         put("leadMinutes", s.leadMinutes)
+         put("secondButton", s.secondButton)
+         put("theme", s.theme)
++        put("autoOpenEnabled", s.autoOpenEnabled)
+     }
+ 
+     private fun settingsFromJson(o: JSONObject): Settings = Settings(
+@@ -302,5 +396,6 @@
+         leadMinutes = o.optInt("leadMinutes", 5),
+         secondButton = o.optBoolean("secondButton", true),
+         theme = o.optString("theme", "system"),
++        autoOpenEnabled = o.optBoolean("autoOpenEnabled", true),
+     )
+ }
+diff -ruN a/app/src/main/java/io/questpilot/lite/service/AutoOpener.kt b/app/src/main/java/io/questpilot/lite/service/AutoOpener.kt
+--- a/app/src/main/java/io/questpilot/lite/service/AutoOpener.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/service/AutoOpener.kt	2026-12-17 10:39:23.000000000 +0000
+@@ -0,0 +1,65 @@
++package io.questpilot.lite.service
++
++import android.app.KeyguardManager
++import android.content.Context
++import android.content.Intent
++import android.net.Uri
++import android.os.SystemClock
++import android.provider.Settings as AndroidSettings
++import io.questpilot.lite.CrashLog
++import io.questpilot.lite.data.QuestState
++import io.questpilot.lite.data.Slot
++import io.questpilot.lite.data.Store
++
++/**
++ * Opens the browser for a new quest when the project has Auto-open enabled. This is best effort:
++ * the notification is always posted first, and a blocked or failed launch never affects it.
++ */
++object AutoOpener {
++    private const val PREFS = "auto_open_state"
++    private const val KEY_OPENED = "opened_quest_ids"
++    private const val MAX_OPENED = 100
++    private const val COOLDOWN_MS = 10_000L
++
++    private val lock = Any()
++    private var lastOpenAt = 0L
++
++    fun maybeOpen(context: Context, slot: Slot, quest: QuestState, url: String) {
++        if (!Store.settings.value.autoOpenEnabled) return
++        if (!slot.autoOpen) return
++        if (!AndroidSettings.canDrawOverlays(context)) return
++        if (Notifier.isQuiet(Store.settings.value)) return
++
++        val app = context.applicationContext
++        val keyguard = app.getSystemService(KeyguardManager::class.java)
++        if (keyguard?.isKeyguardLocked == true) return
++
++        synchronized(lock) {
++            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            val opened = prefs.getString(KEY_OPENED, "")
++                .orEmpty()
++                .split('\n')
++                .filter { it.isNotBlank() }
++
++            if (quest.id in opened) return
++
++            val now = SystemClock.elapsedRealtime()
++            if (lastOpenAt != 0L && now - lastOpenAt < COOLDOWN_MS) return
++
++            val updated = (listOf(quest.id) + opened)
++                .distinct()
++                .take(MAX_OPENED)
++            prefs.edit().putString(KEY_OPENED, updated.joinToString("\n")).apply()
++            lastOpenAt = now
++
++            runCatching {
++                app.startActivity(
++                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
++                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                )
++            }.onFailure {
++                CrashLog.note(app, "Auto-open failed", it)
++            }
++        }
++    }
++}
+diff -ruN a/app/src/main/java/io/questpilot/lite/service/DiscordChecker.kt b/app/src/main/java/io/questpilot/lite/service/DiscordChecker.kt
+--- a/app/src/main/java/io/questpilot/lite/service/DiscordChecker.kt	2026-12-12 21:22:29.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/service/DiscordChecker.kt	2026-12-17 10:39:27.000000000 +0000
+@@ -187,7 +187,12 @@
+         kind: Notifier.AlertKind,
+         settings: Settings,
+     ) {
+-        val slot = Slot(nickname = project.name, subdomain = project.subdomain, enabled = true)
++        val slot = Slot(
++            nickname = project.name,
++            subdomain = project.subdomain,
++            enabled = true,
++            autoOpen = project.autoOpen,
++        )
+         Notifier.questAlert(
+             context = context,
+             slot = slot,
+diff -ruN a/app/src/main/java/io/questpilot/lite/service/DiscordListener.kt b/app/src/main/java/io/questpilot/lite/service/DiscordListener.kt
+--- a/app/src/main/java/io/questpilot/lite/service/DiscordListener.kt	2026-12-12 21:18:20.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/service/DiscordListener.kt	2026-12-15 14:35:01.000000000 +0000
+@@ -29,6 +29,11 @@
+         runCatching { handle(sbn) }.onFailure {
+             CrashLog.note(this, "Discord notification handling failed", it)
+         }
++        if (sbn != null && XListener.handles(sbn.packageName)) {
++            runCatching { XListener.handle(this, sbn) }.onFailure {
++                CrashLog.note(this, "X notification handling failed", it)
++            }
++        }
+     }
+ 
+     private fun handle(sbn: StatusBarNotification?) {
+diff -ruN a/app/src/main/java/io/questpilot/lite/service/Notifier.kt b/app/src/main/java/io/questpilot/lite/service/Notifier.kt
+--- a/app/src/main/java/io/questpilot/lite/service/Notifier.kt	2026-12-12 21:17:40.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/service/Notifier.kt	2026-12-17 10:39:25.000000000 +0000
+@@ -13,6 +13,7 @@
+ import io.questpilot.lite.data.QuestState
+ import io.questpilot.lite.data.Settings
+ import io.questpilot.lite.data.Slot
++import io.questpilot.lite.data.XSource
+ import io.questpilot.lite.net.QuestParser
+ import java.time.LocalTime
+ 
+@@ -72,6 +73,7 @@
+         leadMinutes: Int,
+         secondButton: Boolean,
+         viaDiscord: Boolean = false,
++        viaX: Boolean = false,
+     ) {
+         val project = slot.nickname.ifBlank { slot.subdomain }
+         val (title, body) = when (kind) {
+@@ -103,7 +105,7 @@
+             .setPriority(NotificationCompat.PRIORITY_HIGH)
+             .setGroup(slot.subdomain)
+ 
+-        if (viaDiscord) builder.setSubText("via Discord")
++        if (viaDiscord) builder.setSubText("via Discord") else if (viaX) builder.setSubText("via X")
+ 
+         if (secondButton) {
+             val boardIntent = PendingIntent.getActivity(
+@@ -118,6 +120,36 @@
+ 
+         val id = quest.id.hashCode() * 31 + slot.subdomain.hashCode() + kind.ordinal
+         context.getSystemService(NotificationManager::class.java)?.notify(id, builder.build())
++        if (kind == AlertKind.NEW) {
++            AutoOpener.maybeOpen(context, slot, quest, questUri)
++        }
++    }
++
++    fun xPostAlert(context: Context, source: XSource) {
++        val project = source.name.ifBlank { source.subdomain }
++        val account = source.match.ifBlank { "The account" }
++        val boardIntent = PendingIntent.getActivity(
++            context,
++            (source.id + "xpost").hashCode(),
++            Intent(Intent.ACTION_VIEW, Uri.parse(QuestParser.boardUrl(source.subdomain)))
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
++        )
++        val builder = NotificationCompat.Builder(context, CHANNEL_ALERTS)
++            .setSmallIcon(R.drawable.ic_stat_quest)
++            .setContentTitle("$project: new X post")
++            .setContentText("$account posted on X. No new quest on Zealy yet.")
++            .setStyle(
++                NotificationCompat.BigTextStyle()
++                    .bigText("$account posted on X. No new quest on Zealy yet.")
++            )
++            .setContentIntent(boardIntent)
++            .setAutoCancel(true)
++            .setPriority(NotificationCompat.PRIORITY_HIGH)
++            .setGroup(source.subdomain)
++            .setSubText("via X")
++        val id = ("xpost" + source.id).hashCode()
++        context.getSystemService(NotificationManager::class.java)?.notify(id, builder.build())
+     }
+ 
+     fun dataLimit(context: Context, paused: Boolean, limitMb: Int) {
+diff -ruN a/app/src/main/java/io/questpilot/lite/service/XChecker.kt b/app/src/main/java/io/questpilot/lite/service/XChecker.kt
+--- a/app/src/main/java/io/questpilot/lite/service/XChecker.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/service/XChecker.kt	2026-12-17 10:39:37.000000000 +0000
+@@ -0,0 +1,224 @@
++package io.questpilot.lite.service
++
++import android.content.Context
++import io.questpilot.lite.CrashLog
++import io.questpilot.lite.data.DataMeter
++import io.questpilot.lite.data.NetType
++import io.questpilot.lite.data.QuestState
++import io.questpilot.lite.data.Settings
++import io.questpilot.lite.data.Slot
++import io.questpilot.lite.data.Store
++import io.questpilot.lite.data.XSource
++import io.questpilot.lite.net.BoardFetch
++import io.questpilot.lite.net.ZealyClient
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.CoroutineStart
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlin.random.Random
++
++/**
++ * Checks an X source's public Zealy board after a matching X notification.
++ * X sources are independent of the four slots and are never polled.
++ */
++object XChecker {
++    private const val WINDOW_MS = 90_000L
++    private const val RETRY_MS = 8_000L
++    private const val MIN_FETCH_GAP_MS = 2_000L
++    private const val PAUSE_MS = 15 * 60_000L
++
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val fetchLock = Mutex()
++    private var lastFetchAt = 0L
++
++    private val jobs = HashMap<String, Job>()
++    private val windowEnds = HashMap<String, Long>()
++    private val postTimes = HashMap<String, Long>()
++
++    /** Starts or extends the check window for a source after a notification match. */
++    @Synchronized
++    fun onHit(context: Context, sourceId: String, postTime: Long) {
++        val now = System.currentTimeMillis()
++        postTimes[sourceId] = postTime
++        val existing = jobs[sourceId]
++        if (existing != null && existing.isActive) {
++            windowEnds[sourceId] = now + WINDOW_MS
++            return
++        }
++        windowEnds[sourceId] = now + WINDOW_MS
++        val app = context.applicationContext
++        val job = scope.launch(start = CoroutineStart.LAZY) {
++            try {
++                runWindow(app, sourceId)
++            } catch (t: Throwable) {
++                CrashLog.note(app, "X source check failed", t)
++            } finally {
++                synchronized(this@XChecker) {
++                    jobs.remove(sourceId)
++                    windowEnds.remove(sourceId)
++                    postTimes.remove(sourceId)
++                }
++            }
++        }
++        jobs[sourceId] = job
++        job.start()
++    }
++
++    private suspend fun runWindow(context: Context, sourceId: String) {
++        var sawSuccessfulFetch = false
++
++        while (true) {
++            val now = System.currentTimeMillis()
++            if (now >= windowEnd(sourceId)) break
++
++            val source = Store.xSources.value.firstOrNull { it.id == sourceId } ?: return
++            if (!source.enabled) return
++            if (source.pausedUntil > now) return
++
++            val settings = Store.settings.value
++            if (settings.wifiOnly && (!NetType.isOnline(context) || !NetType.isWifiLike(context))) return
++            if (settings.dailyLimitEnabled && settings.limitAction == "pause" &&
++                DataMeter.todayLimitReached(settings.dailyLimitMb)
++            ) {
++                return
++            }
++
++            val fetch = fetchBoard(source.subdomain, source.etag)
++            val checkAt = System.currentTimeMillis()
++
++            if (!fetch.error.isNullOrBlank()) {
++                Store.updateXSource(sourceId) {
++                    it.copy(
++                        lastCheckAt = checkAt,
++                        lastError = fetch.error.orEmpty(),
++                        pausedUntil = checkAt + PAUSE_MS,
++                    )
++                }
++                return
++            }
++
++            sawSuccessfulFetch = true
++
++            if (fetch.notModified) {
++                Store.updateXSource(sourceId) {
++                    it.copy(
++                        etag = fetch.etag ?: it.etag,
++                        lastCheckAt = checkAt,
++                        lastError = "",
++                        pausedUntil = 0L,
++                    )
++                }
++                if (!waitForRetry(sourceId, RETRY_MS)) break
++                continue
++            }
++
++            val previous = source.quests.associateBy { it.id }
++            val quiet = Notifier.isQuiet(settings, checkAt)
++            var foundNew = false
++            val merged = ArrayList<QuestState>(fetch.quests.size)
++
++            for (quest in fetch.quests) {
++                val isNew = previous[quest.id] == null
++                val next = quest.copy(seenAt = checkAt)
++                if (isNew) {
++                    foundNew = true
++                    if (!quiet && !slotHasQuest(source, quest.id)) {
++                        alert(context, source, quest, settings)
++                    }
++                }
++                merged.add(next)
++            }
++
++            Store.updateXSource(sourceId) {
++                it.copy(
++                    quests = merged,
++                    etag = fetch.etag ?: it.etag,
++                    lastCheckAt = checkAt,
++                    lastError = "",
++                    pausedUntil = 0L,
++                )
++            }
++
++            if (foundNew) return
++            if (!waitForRetry(sourceId, RETRY_MS + Random.nextLong(1_000L, 3_001L))) break
++        }
++
++        maybeFallbackAlert(context, sourceId, sawSuccessfulFetch)
++    }
++
++    private suspend fun fetchBoard(subdomain: String, etag: String?): BoardFetch =
++        fetchLock.withLock {
++            val wait = MIN_FETCH_GAP_MS - (System.currentTimeMillis() - lastFetchAt)
++            if (wait > 0) delay(wait)
++            lastFetchAt = System.currentTimeMillis()
++            val result = ZealyClient.fetchBoard(subdomain, etag)
++            DataMeter.recordCheck()
++            DataMeter.flush()
++            result
++        }
++
++    private suspend fun waitForRetry(sourceId: String, delayMs: Long): Boolean {
++        if (System.currentTimeMillis() >= windowEnd(sourceId)) return false
++        delay(delayMs)
++        return true
++    }
++
++    @Synchronized
++    private fun windowEnd(sourceId: String): Long = windowEnds[sourceId] ?: 0L
++
++    private fun slotHasQuest(source: XSource, questId: String): Boolean =
++        Store.slots.value.any { slot ->
++            slot.subdomain == source.subdomain && slot.quests.any { it.id == questId }
++        }
++
++    private fun alert(
++        context: Context,
++        source: XSource,
++        quest: QuestState,
++        settings: Settings,
++    ) {
++        val slot = Slot(
++            nickname = source.name,
++            subdomain = source.subdomain,
++            enabled = true,
++            autoOpen = source.autoOpen,
++        )
++        Notifier.questAlert(
++            context = context,
++            slot = slot,
++            quest = quest,
++            kind = Notifier.AlertKind.NEW,
++            leadMinutes = settings.leadMinutes,
++            secondButton = settings.secondButton,
++            viaX = true,
++        )
++        val alertAt = System.currentTimeMillis()
++        val latency = postTimeFor(source.id)
++            .takeIf { it > 0L }
++            ?.let { ((alertAt - it) / 1_000L).toInt().coerceIn(0, 3_600) }
++            ?: source.lastLatencySec
++        Store.updateXSource(source.id) {
++            it.copy(lastAlertAt = alertAt, lastLatencySec = latency)
++        }
++    }
++
++    @Synchronized
++    private fun postTimeFor(sourceId: String): Long = postTimes[sourceId] ?: 0L
++
++    private fun maybeFallbackAlert(context: Context, sourceId: String, sawSuccessfulFetch: Boolean) {
++        if (!sawSuccessfulFetch) return
++        val source = Store.xSources.value.firstOrNull { it.id == sourceId } ?: return
++        if (!source.enabled || !source.fallback) return
++        val now = System.currentTimeMillis()
++        if (source.pausedUntil > now) return
++        if (Notifier.isQuiet(Store.settings.value, now)) return
++
++        Notifier.xPostAlert(context, source)
++        Store.updateXSource(sourceId) { it.copy(lastAlertAt = now) }
++    }
++}
+diff -ruN a/app/src/main/java/io/questpilot/lite/service/XInbox.kt b/app/src/main/java/io/questpilot/lite/service/XInbox.kt
+--- a/app/src/main/java/io/questpilot/lite/service/XInbox.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/service/XInbox.kt	2026-12-15 14:34:56.000000000 +0000
+@@ -0,0 +1,18 @@
++package io.questpilot.lite.service
++
++import io.questpilot.lite.data.XSeen
++import kotlinx.coroutines.flow.MutableStateFlow
++
++/** The last few X notifications seen, kept in memory only, to help pick a match rule. */
++object XInbox {
++    private const val MAX = 12
++    val seen = MutableStateFlow<List<XSeen>>(emptyList())
++
++    @Synchronized
++    fun add(title: String, text: String, at: Long) {
++        val list = seen.value.toMutableList()
++        list.removeAll { it.title == title && it.text == text }
++        list.add(0, XSeen(title, text, at))
++        seen.value = list.take(MAX)
++    }
++}
+diff -ruN a/app/src/main/java/io/questpilot/lite/service/XListener.kt b/app/src/main/java/io/questpilot/lite/service/XListener.kt
+--- a/app/src/main/java/io/questpilot/lite/service/XListener.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/service/XListener.kt	2026-12-17 10:39:34.000000000 +0000
+@@ -0,0 +1,52 @@
++package io.questpilot.lite.service
++
++import android.app.Notification
++import android.content.Context
++import android.service.notification.StatusBarNotification
++import io.questpilot.lite.data.Store
++
++/**
++ * Handles X notifications from the app's single notification-listener service. Notification
++ * content is never stored on disk or sent anywhere; it is only matched in memory.
++ */
++object XListener {
++    /** X app packages. The notification text format is deliberately not assumed. */
++    private val PACKAGES = setOf("com.twitter.android")
++
++    fun handles(packageName: String): Boolean = packageName in PACKAGES
++
++    fun handle(context: Context, sbn: StatusBarNotification) {
++        if (!handles(sbn.packageName)) return
++        val extras = sbn.notification?.extras ?: return
++
++        fun text(key: String): String =
++            extras.getCharSequence(key)?.toString()?.trim().orEmpty()
++
++        val title = text(Notification.EXTRA_TITLE)
++        val sub = text(Notification.EXTRA_SUB_TEXT)
++        val body = text(Notification.EXTRA_BIG_TEXT).ifBlank { text(Notification.EXTRA_TEXT) }
++        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
++            ?.joinToString("\n") { it?.toString()?.trim().orEmpty() }
++            ?.trim()
++            .orEmpty()
++
++        val now = System.currentTimeMillis()
++        XInbox.add(title, body.ifBlank { lines }, now)
++
++        val haystack = listOf(title, sub, body, lines)
++            .filter { it.isNotBlank() }
++            .joinToString(" ")
++            .lowercase()
++        if (haystack.isBlank()) return
++
++        for (source in Store.xSources.value) {
++            if (!source.enabled) continue
++            val match = source.match.trim()
++            if (match.isEmpty()) continue
++            if (!haystack.contains(match.lowercase())) continue
++
++            Store.updateXSource(source.id) { it.copy(lastHitAt = now) }
++            XChecker.onHit(context.applicationContext, source.id, sbn.postTime)
++        }
++    }
++}
+diff -ruN a/app/src/main/java/io/questpilot/lite/ui/DiscordScreen.kt b/app/src/main/java/io/questpilot/lite/ui/DiscordScreen.kt
+--- a/app/src/main/java/io/questpilot/lite/ui/DiscordScreen.kt	2026-12-12 21:20:03.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/ui/DiscordScreen.kt	2026-12-17 10:39:44.000000000 +0000
+@@ -279,6 +279,13 @@
+                 maxLines = 2,
+                 overflow = TextOverflow.Ellipsis,
+             )
++            Spacer(Modifier.height(4.dp))
++            AutoOpenRow(
++                checked = project.autoOpen,
++                onCheckedChange = { on ->
++                    Store.updateDiscord(project.id) { it.copy(autoOpen = on) }
++                },
++            )
+         }
+     }
+ 
+diff -ruN a/app/src/main/java/io/questpilot/lite/ui/SettingsScreen.kt b/app/src/main/java/io/questpilot/lite/ui/SettingsScreen.kt
+--- a/app/src/main/java/io/questpilot/lite/ui/SettingsScreen.kt	2026-12-12 21:18:31.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/ui/SettingsScreen.kt	2026-12-17 10:39:54.000000000 +0000
+@@ -1,5 +1,8 @@
+ package io.questpilot.lite.ui
+ 
++import android.content.Intent
++import android.net.Uri
++import android.provider.Settings as AndroidSettings
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Arrangement
+@@ -26,6 +29,7 @@
+ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -34,17 +38,28 @@
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import io.questpilot.lite.data.Settings
+ import io.questpilot.lite.data.Store
++import kotlinx.coroutines.delay
+ 
+ @Composable
+-fun SettingsScreen(onBack: () -> Unit, onOpenDiscord: () -> Unit) {
++fun SettingsScreen(onBack: () -> Unit, onOpenDiscord: () -> Unit, onOpenX: () -> Unit) {
+     val c = Qp.colors
++    val context = LocalContext.current
+     val settings by Store.settings.collectAsState()
++    var overlayGranted by remember { mutableStateOf(AndroidSettings.canDrawOverlays(context)) }
++
++    LaunchedEffect(Unit) {
++        while (true) {
++            overlayGranted = AndroidSettings.canDrawOverlays(context)
++            delay(1_500)
++        }
++    }
+ 
+     Column(
+         Modifier
+@@ -129,6 +144,59 @@
+                 }
+             }
+ 
++            QpCard(modifier = Modifier.clickable { onOpenX() }) {
++                SectionLabel("X")
++                Spacer(Modifier.height(12.dp))
++                SettingRow("X alerts", "Add sources that alert you when X posts") {
++                    Text(
++                        "Set up",
++                        color = c.mutedForeground,
++                        fontSize = 11.sp,
++                        fontWeight = FontWeight.Bold,
++                    )
++                }
++            }
++
++            QpCard {
++                SectionLabel("Auto-open")
++                Spacer(Modifier.height(12.dp))
++                SettingSwitch(
++                    "Auto-open pages",
++                    "Master switch for every project",
++                    settings.autoOpenEnabled,
++                ) { v -> Store.updateSettings { it.copy(autoOpenEnabled = v) } }
++                Spacer(Modifier.height(10.dp))
++                Text(
++                    "Permission: ${if (overlayGranted) "granted" else "not granted"}",
++                    color = if (overlayGranted) c.mutedForeground else c.warning,
++                    fontSize = 11.sp,
++                )
++                Spacer(Modifier.height(8.dp))
++                SecondaryButton(
++                    "Open permission settings",
++                    onClick = {
++                        runCatching {
++                            context.startActivity(
++                                Intent(
++                                    AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
++                                    Uri.parse("package:${context.packageName}"),
++                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                            )
++                        }
++                    },
++                    modifier = Modifier.fillMaxWidth(),
++                )
++                Spacer(Modifier.height(8.dp))
++                Text(
++                    "Opens the new task page in your browser when a project with Auto-open on " +
++                        "gets a new task. One page per check, at most one every 10 seconds. " +
++                        "Does nothing while the phone is locked.",
++                    color = c.mutedForeground,
++                    fontSize = 11.sp,
++                    lineHeight = 16.sp,
++                )
++            }
++
+             QpCard {
+                 SectionLabel("Alerts")
+                 Spacer(Modifier.height(12.dp))
+diff -ruN a/app/src/main/java/io/questpilot/lite/ui/SlotCard.kt b/app/src/main/java/io/questpilot/lite/ui/SlotCard.kt
+--- a/app/src/main/java/io/questpilot/lite/ui/SlotCard.kt	2026-12-12 21:18:33.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/ui/SlotCard.kt	2026-12-17 10:39:49.000000000 +0000
+@@ -1,5 +1,6 @@
+ package io.questpilot.lite.ui
+ 
++import android.provider.Settings as AndroidSettings
+ import androidx.compose.foundation.ExperimentalFoundationApi
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+@@ -40,12 +41,14 @@
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import io.questpilot.lite.data.Slot
+ import io.questpilot.lite.data.SlotStatus
++import io.questpilot.lite.data.Store
+ import io.questpilot.lite.service.MonitorService
+ 
+ val slotAccents = listOf(
+@@ -178,6 +181,13 @@
+                     Spacer(Modifier.height(4.dp))
+                     Text("${slot.quests.size} quests saved · ${slot.activeQuests} open", color = c.mutedForeground, fontSize = 11.sp)
+                 }
++                Spacer(Modifier.height(4.dp))
++                AutoOpenRow(
++                    checked = slot.autoOpen,
++                    onCheckedChange = { on ->
++                        Store.updateSlot(index) { it.copy(autoOpen = on) }
++                    },
++                )
+             }
+         }
+     }
+@@ -240,3 +250,34 @@
+         Text(label, color = if (destructive) c.destructive else c.foreground, fontSize = 15.sp)
+     }
+ }
++
++@Composable
++fun AutoOpenRow(
++    checked: Boolean,
++    onCheckedChange: (Boolean) -> Unit,
++    modifier: Modifier = Modifier,
++) {
++    val c = Qp.colors
++    val context = LocalContext.current
++    val canOpen = AndroidSettings.canDrawOverlays(context)
++    Column(modifier.fillMaxWidth()) {
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Text(
++                "Auto-open",
++                modifier = Modifier.weight(1f),
++                color = c.mutedForeground,
++                fontSize = 12.sp,
++            )
++            QpSwitch(checked = checked, onCheckedChange = onCheckedChange)
++        }
++        if (checked && !canOpen) {
++            Spacer(Modifier.height(3.dp))
++            Text(
++                "Needs Display over other apps. Open Settings > Auto-open.",
++                color = c.mutedForeground,
++                fontSize = 10.5.sp,
++                lineHeight = 14.sp,
++            )
++        }
++    }
++}
+diff -ruN a/app/src/main/java/io/questpilot/lite/ui/XScreen.kt b/app/src/main/java/io/questpilot/lite/ui/XScreen.kt
+--- a/app/src/main/java/io/questpilot/lite/ui/XScreen.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/io/questpilot/lite/ui/XScreen.kt	2026-12-17 10:39:42.000000000 +0000
+@@ -0,0 +1,571 @@
++package io.questpilot.lite.ui
++
++import android.content.Intent
++import android.provider.Settings as AndroidSettings
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.outlined.MoreVert
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.core.app.NotificationManagerCompat
++import io.questpilot.lite.CrashLog
++import io.questpilot.lite.data.SlotStatus
++import io.questpilot.lite.data.Store
++import io.questpilot.lite.data.XSeen
++import io.questpilot.lite.data.XSource
++import io.questpilot.lite.net.QuestParser
++import io.questpilot.lite.net.ZealyClient
++import io.questpilot.lite.service.XInbox
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import java.util.UUID
++import kotlin.math.abs
++import kotlin.math.ceil
++
++@Composable
++fun XScreen(onBack: () -> Unit) {
++    val c = Qp.colors
++    val context = LocalContext.current
++    val sources by Store.xSources.collectAsState()
++    val seen by XInbox.seen.collectAsState()
++
++    var access by remember { mutableStateOf(false) }
++    LaunchedEffect(Unit) {
++        while (true) {
++            access = NotificationManagerCompat.getEnabledListenerPackages(context)
++                .contains(context.packageName)
++            delay(1_500)
++        }
++    }
++
++    var now by remember { mutableStateOf(System.currentTimeMillis()) }
++    LaunchedEffect(Unit) {
++        while (true) {
++            now = System.currentTimeMillis()
++            delay(1_000)
++        }
++    }
++
++    Column(Modifier.fillMaxSize().background(c.background)) {
++        ScreenHeader("X alerts", "An X post wakes a check", onBack)
++        Column(
++            Modifier
++                .verticalScroll(rememberScrollState())
++                .padding(horizontal = 16.dp)
++                .padding(bottom = 28.dp),
++            verticalArrangement = Arrangement.spacedBy(12.dp),
++        ) {
++            QpCard {
++                SectionLabel("Notification access")
++                Spacer(Modifier.height(8.dp))
++                Text(
++                    if (access) "On. QuestPilot can see X notifications on this phone."
++                    else "Off. Turn it on so QuestPilot can see when X posts.",
++                    color = if (access) c.foreground else c.mutedForeground,
++                    fontSize = 13.sp,
++                )
++                Spacer(Modifier.height(6.dp))
++                Text(
++                    "X sources are separate from the four slots and are never polled. " +
++                        "A matching X notification only asks for one public board check. " +
++                        "Only the push notification already shown by X is used; the app does not " +
++                        "open X, log in or read x.com. Notification text is matched on this phone " +
++                        "and is never stored or uploaded. If the switch is greyed out: App info, " +
++                        "three dots, Allow restricted settings. For checks with the screen off, " +
++                        "set the app's battery to Unrestricted.",
++                    color = c.mutedForeground,
++                    fontSize = 11.sp,
++                    lineHeight = 16.sp,
++                )
++                Spacer(Modifier.height(10.dp))
++                SecondaryButton(
++                    if (access) "Manage access" else "Open notification access",
++                    onClick = {
++                        runCatching {
++                            context.startActivity(
++                                Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
++                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                            )
++                        }
++                    },
++                    modifier = Modifier.fillMaxWidth(),
++                )
++            }
++
++            QpCard {
++                SectionLabel("Sources")
++                Spacer(Modifier.height(8.dp))
++                if (sources.isEmpty()) {
++                    EmptyHint("No X sources yet. Add one below.")
++                }
++                sources.forEachIndexed { i, source ->
++                    if (i > 0) Spacer(Modifier.height(12.dp))
++                    XSourceRow(source, access, now)
++                }
++            }
++
++            XAddCard(seen)
++        }
++    }
++}
++
++@Composable
++private fun XSourceRow(source: XSource, access: Boolean, now: Long) {
++    val c = Qp.colors
++    var menuOpen by remember { mutableStateOf(false) }
++    var renameOpen by remember { mutableStateOf(false) }
++    var deleteOpen by remember { mutableStateOf(false) }
++    var renameValue by remember { mutableStateOf(source.name) }
++
++    val statusText = when {
++        !source.enabled -> "Off"
++        !access -> "No access"
++        source.pausedUntil > now -> "Rate limited"
++        else -> "Listening"
++    }
++    val statusKind = when (statusText) {
++        "Off" -> SlotStatus.IDLE
++        "No access" -> SlotStatus.PAUSED
++        "Rate limited" -> SlotStatus.LIMIT
++        else -> SlotStatus.OK
++    }
++    val retryNote = xRetryNote(source, now)
++    val alertSeconds = source.lastLatencySec.takeIf { it >= 0 }
++
++    Row {
++        Box(
++            Modifier
++                .width(4.dp)
++                .height(78.dp)
++                .clip(RoundedCornerShape(4.dp))
++                .background(
++                    if (source.enabled) {
++                        slotAccents[abs(source.id.hashCode()) % slotAccents.size]
++                    } else {
++                        c.mutedForeground.copy(alpha = 0.4f)
++                    }
++                )
++        )
++        Spacer(Modifier.width(11.dp))
++        Column(Modifier.weight(1f)) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                Column(Modifier.weight(1f)) {
++                    Text(
++                        source.name.ifBlank { source.subdomain },
++                        color = c.foreground,
++                        fontWeight = FontWeight.Bold,
++                        fontSize = 15.sp,
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis,
++                    )
++                    Text(
++                        "zealy.io/cw/${source.subdomain}",
++                        color = c.mutedForeground,
++                        fontSize = 11.sp,
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis,
++                    )
++                }
++                QpSwitch(
++                    checked = source.enabled,
++                    onCheckedChange = { on ->
++                        Store.updateXSource(source.id) { it.copy(enabled = on) }
++                    },
++                )
++                Box {
++                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
++                        Icon(
++                            Icons.Outlined.MoreVert,
++                            contentDescription = "Source menu",
++                            tint = c.mutedForeground,
++                            modifier = Modifier.size(18.dp),
++                        )
++                    }
++                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
++                        DropdownMenuItem(
++                            text = { Text("Rename", fontSize = 13.sp) },
++                            onClick = {
++                                menuOpen = false
++                                renameValue = source.name
++                                renameOpen = true
++                            },
++                        )
++                        DropdownMenuItem(
++                            text = { Text("Delete", fontSize = 13.sp, color = c.destructive) },
++                            onClick = {
++                                menuOpen = false
++                                deleteOpen = true
++                            },
++                        )
++                    }
++                }
++            }
++            Spacer(Modifier.height(7.dp))
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                StatusPill(statusKind, statusText)
++                Spacer(Modifier.width(8.dp))
++                Text(
++                    if (source.lastHitAt > 0L) "X post ${formatAgo(source.lastHitAt, now)}"
++                    else "No X post yet",
++                    color = c.mutedForeground,
++                    fontSize = 11.sp,
++                    maxLines = 1,
++                    overflow = TextOverflow.Ellipsis,
++                )
++            }
++            if (alertSeconds != null) {
++                Spacer(Modifier.height(4.dp))
++                Text(
++                    "Post to alert: ${alertSeconds}s",
++                    color = c.primaryText,
++                    fontSize = 11.sp,
++                    fontFamily = JetMono,
++                )
++            }
++            if (retryNote != null) {
++                Spacer(Modifier.height(4.dp))
++                Text(retryNote, color = c.warning, fontSize = 11.sp)
++            }
++            Spacer(Modifier.height(4.dp))
++            Text(
++                "${source.quests.size} quests · " +
++                    if (source.lastCheckAt > 0L) "last check ${formatAgo(source.lastCheckAt, now)}"
++                    else "never checked",
++                color = c.mutedForeground,
++                fontSize = 11.sp,
++            )
++            if (source.lastError.isNotBlank()) {
++                Spacer(Modifier.height(4.dp))
++                Text(
++                    source.lastError,
++                    color = c.destructive,
++                    fontSize = 11.sp,
++                    maxLines = 2,
++                    overflow = TextOverflow.Ellipsis,
++                )
++            }
++            Spacer(Modifier.height(4.dp))
++            Text(
++                "Match \"${source.match}\"",
++                color = c.mutedForeground,
++                fontSize = 11.sp,
++                maxLines = 2,
++                overflow = TextOverflow.Ellipsis,
++            )
++            Spacer(Modifier.height(4.dp))
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                Text(
++                    "Alert on non-quest posts",
++                    modifier = Modifier.weight(1f),
++                    color = c.mutedForeground,
++                    fontSize = 11.sp,
++                )
++                QpSwitch(
++                    checked = source.fallback,
++                    onCheckedChange = { on ->
++                        Store.updateXSource(source.id) { it.copy(fallback = on) }
++                    },
++                )
++            }
++            Spacer(Modifier.height(4.dp))
++            AutoOpenRow(
++                checked = source.autoOpen,
++                onCheckedChange = { on ->
++                    Store.updateXSource(source.id) { it.copy(autoOpen = on) }
++                },
++            )
++        }
++    }
++
++    if (renameOpen) {
++        AlertDialog(
++            onDismissRequest = { renameOpen = false },
++            title = { Text("Rename source", fontFamily = Cabinet) },
++            text = {
++                OutlinedTextField(
++                    value = renameValue,
++                    onValueChange = { renameValue = it.take(60) },
++                    singleLine = true,
++                    label = { Text("Name") },
++                )
++            },
++            confirmButton = {
++                TextButton(onClick = {
++                    Store.updateXSource(source.id) {
++                        it.copy(name = renameValue.trim().ifBlank { source.subdomain })
++                    }
++                    renameOpen = false
++                }) {
++                    Text("Save", color = c.primary, fontWeight = FontWeight.Bold)
++                }
++            },
++            dismissButton = {
++                TextButton(onClick = { renameOpen = false }) {
++                    Text("Cancel", color = c.mutedForeground)
++                }
++            },
++            containerColor = c.card,
++        )
++    }
++
++    if (deleteOpen) {
++        AlertDialog(
++            onDismissRequest = { deleteOpen = false },
++            title = { Text("Delete source?", fontFamily = Cabinet) },
++            text = {
++                Text(
++                    "QuestPilot stops checking this X source. Its saved baseline is removed.",
++                    color = c.mutedForeground,
++                    fontSize = 13.sp,
++                )
++            },
++            confirmButton = {
++                TextButton(onClick = {
++                    Store.removeXSource(source.id)
++                    deleteOpen = false
++                }) {
++                    Text("Delete", color = c.destructive, fontWeight = FontWeight.Bold)
++                }
++            },
++            dismissButton = {
++                TextButton(onClick = { deleteOpen = false }) {
++                    Text("Cancel", color = c.mutedForeground)
++                }
++            },
++            containerColor = c.card,
++        )
++    }
++}
++
++private fun xRetryNote(source: XSource, now: Long): String? {
++    if (source.pausedUntil <= now) return null
++    val min = ceil((source.pausedUntil - now) / 60_000.0).toInt().coerceAtLeast(1)
++    return "Error, retrying in $min min"
++}
++
++@Composable
++private fun XAddCard(seen: List<XSeen>) {
++    val c = Qp.colors
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++
++    var link by remember { mutableStateOf("") }
++    var name by remember { mutableStateOf("") }
++    var nameTouched by remember { mutableStateOf(false) }
++    var match by remember { mutableStateOf("") }
++    var error by remember { mutableStateOf<String?>(null) }
++    var saving by remember { mutableStateOf(false) }
++
++    val sub = QuestParser.extractSubdomain(link)
++
++    fun onLinkChanged(value: String) {
++        link = value
++        if (!nameTouched) {
++            val resolved = QuestParser.extractSubdomain(value)
++            name = if (resolved != null) {
++                QuestParser.suggestedNickname(value, resolved).take(60)
++            } else {
++                ""
++            }
++        }
++    }
++
++    QpCard {
++        SectionLabel("Add an X source")
++        Spacer(Modifier.height(8.dp))
++        Text(
++            "An X post only wakes a check. The alert text and link always come from Zealy.",
++            color = c.mutedForeground,
++            fontSize = 11.sp,
++            lineHeight = 16.sp,
++        )
++
++        Spacer(Modifier.height(12.dp))
++        SectionLabel("Zealy questboard link")
++        Spacer(Modifier.height(6.dp))
++        OutlinedTextField(
++            value = link,
++            onValueChange = ::onLinkChanged,
++            modifier = Modifier.fillMaxWidth(),
++            singleLine = false,
++            maxLines = 3,
++            shape = RoundedCornerShape(8.dp),
++            placeholder = { Text("https://zealy.io/cw/yourproject/questboard", fontSize = 12.sp) },
++        )
++        if (sub != null) {
++            Spacer(Modifier.height(5.dp))
++            Text("Project: $sub", color = c.primaryText, fontSize = 11.sp, fontFamily = JetMono)
++        }
++
++        Spacer(Modifier.height(12.dp))
++        SectionLabel("Name")
++        Spacer(Modifier.height(6.dp))
++        OutlinedTextField(
++            value = name,
++            onValueChange = { name = it.take(60); nameTouched = true },
++            modifier = Modifier.fillMaxWidth(),
++            singleLine = true,
++            shape = RoundedCornerShape(8.dp),
++            placeholder = { Text("e.g. X sprint alerts", fontSize = 13.sp) },
++        )
++
++        Spacer(Modifier.height(12.dp))
++        SectionLabel("Recent X notifications")
++        Spacer(Modifier.height(6.dp))
++        Text(
++            "Tap one to copy its title into the match text.",
++            color = c.mutedForeground,
++            fontSize = 11.sp,
++        )
++        Spacer(Modifier.height(6.dp))
++        if (seen.isEmpty()) {
++            EmptyHint("Nothing seen yet. Wait for an X notification, or type a match below.")
++        } else {
++            seen.take(6).forEach { s ->
++                Column(
++                    Modifier
++                        .fillMaxWidth()
++                        .clip(RoundedCornerShape(8.dp))
++                        .background(c.secondary)
++                        .clickable { match = s.title.take(120) }
++                        .padding(10.dp),
++                ) {
++                    if (s.title.isNotBlank()) {
++                        Text(
++                            s.title,
++                            color = c.foreground,
++                            fontSize = 12.sp,
++                            fontWeight = FontWeight.Bold,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                    }
++                    if (s.text.isNotBlank()) {
++                        Text(
++                            s.text,
++                            color = c.mutedForeground,
++                            fontSize = 11.sp,
++                            maxLines = 2,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                    }
++                }
++                Spacer(Modifier.height(6.dp))
++            }
++        }
++
++        Spacer(Modifier.height(6.dp))
++        SectionLabel("Match text (account or post)")
++        Spacer(Modifier.height(6.dp))
++        OutlinedTextField(
++            value = match,
++            onValueChange = { match = it.take(120) },
++            modifier = Modifier.fillMaxWidth(),
++            singleLine = true,
++            shape = RoundedCornerShape(8.dp),
++            placeholder = { Text("text from the X notification", fontSize = 13.sp) },
++        )
++
++        if (error != null) {
++            Spacer(Modifier.height(8.dp))
++            Text(error!!, color = c.destructive, fontSize = 11.sp, lineHeight = 16.sp)
++        }
++
++        Spacer(Modifier.height(12.dp))
++        PrimaryButton(
++            "Save baseline",
++            onClick = {
++                if (saving) return@PrimaryButton
++                val resolved = QuestParser.extractSubdomain(link)
++                val cleanMatch = match.trim()
++                error = when {
++                    resolved == null -> "Paste a Zealy questboard link first."
++                    Store.xSources.value.size >= Store.MAX_X ->
++                        "Limit of ${Store.MAX_X} X sources reached."
++                    cleanMatch.isEmpty() -> "Enter match text from an X notification."
++                    else -> null
++                }
++                if (error != null) return@PrimaryButton
++                val target = resolved ?: return@PrimaryButton
++
++                saving = true
++                scope.launch {
++                    try {
++                        val res = ZealyClient.testProject(target)
++                        if (!res.error.isNullOrBlank()) {
++                            error = res.error
++                            return@launch
++                        }
++                        val added = Store.addXSource(
++                            XSource(
++                                id = UUID.randomUUID().toString(),
++                                name = name.trim()
++                                    .ifBlank { QuestParser.prettifySub(target) }
++                                    .take(60),
++                                subdomain = target,
++                                match = cleanMatch,
++                                addedAt = System.currentTimeMillis(),
++                                quests = res.quests,
++                                etag = res.etag,
++                                lastCheckAt = System.currentTimeMillis(),
++                            )
++                        )
++                        if (!added) {
++                            error = "Limit of ${Store.MAX_X} X sources reached."
++                        } else {
++                            link = ""
++                            name = ""
++                            nameTouched = false
++                            match = ""
++                            error = null
++                        }
++                    } catch (t: Throwable) {
++                        CrashLog.note(context, "X source setup failed", t)
++                        error = "Could not save this X source. The failure was logged."
++                    } finally {
++                        saving = false
++                    }
++                }
++            },
++            modifier = Modifier.fillMaxWidth(),
++            enabled = !saving,
++        )
++    }
++}
